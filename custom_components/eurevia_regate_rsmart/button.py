@@ -98,6 +98,8 @@ class EureviaRegateThermostatCommandButton(EureviaZoneEntity, ButtonEntity):
         client = store.client
         if client is None or not store.mqtt_connected:
             raise MqttNotConnected()
+        if store.writes_blocked:
+            raise MqttNotConnected("hub_firmware_read_only")
         try:
             await client.publish(
                 topic_zigbee_device_set(store.prefix, ieee),
