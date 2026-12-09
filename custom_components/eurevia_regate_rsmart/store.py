@@ -8,11 +8,11 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 
+from .const import READ_ONLY_FROM_HUB_VERSION, hub_version_at_least
 from .domain.capabilities import HvacDiscovery, discover_hvac_devices
-from .domain.system_registry import COOLING_PAC_VALUE
+from .domain.system_registry import resolve_cooling_active
 from .domain.thermostat_health import TempTrendSample
 from .domain.zigbee_mesh import MeshSnapshot
-from .lib.conversion import as_int
 from .mqtt import SimpleMqttClient
 
 
@@ -72,13 +72,30 @@ class RegateStore:
         return self.pac_handler or self.cooling_option
 
     @property
+    def writes_blocked(self) -> bool:
+        """Commands are held back on a hub firmware whose write path is unverified.
+
+        Hub 4.1 moved the device topics (`hvac/devices/units/1`, `zones/02`).
+        Reading them is confirmed; where it expects commands is not, and a
+        `/set` on the wrong path is either ignored or, worse, misread.
+        """
+        return hub_version_at_least(self.hub_sw_version, READ_ONLY_FROM_HUB_VERSION)
+
+    @property
     def cooling_active(self) -> bool:
-        """Current heat/cool axis, read back from the system device PAC value."""
+        """Current heat/cool axis of the installation.
+
+        `Mode_FB` is the mode the hub actually applies (2 heat, 3 cool; Auto
+        resolves to one of them). It is the signal when present: on a
+        reversible air/water install `PAC` stays at 1 in every mode, heating
+        included, so reading it alone showed every zone as cooling. `PAC` is
+        kept as the fallback for hubs that do not publish `Mode_FB`.
+        """
         system_id = self.discovery.system_id
         if not system_id:
             return False
         payload = self.hvac_raw.get(system_id) or {}
-        return as_int(payload.get("PAC")) == COOLING_PAC_VALUE
+        return resolve_cooling_active(payload)
 
 
 def cancel_scheduled_checks(store: RegateStore) -> None:
